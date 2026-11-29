@@ -2,8 +2,6 @@
 
 import argparse
 import gc
-from hashlib import sha256
-from importlib.util import find_spec
 import os
 from pathlib import Path
 import subprocess
@@ -11,42 +9,28 @@ import sys
 from threading import Thread
 
 
-def _prepare_runtime():
-    """Set up this clone's environment before importing any HMS dependencies."""
-    if sys.version_info < (3, 11):
-        raise RuntimeError("Install Python 3.11 or newer, then run this file again.")
+def _use_project_environment():
+    """Launch with the installed project interpreter without running setup."""
     folder = Path(__file__).resolve().parent
     environment = folder / ".venv"
+    if Path(sys.prefix).resolve() == environment.resolve():
+        return
     python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-
-    if Path(sys.prefix).resolve() != environment.resolve():
-        if not python.is_file():
-            print("First run: creating the project's Python environment...", flush=True)
-            subprocess.run([sys.executable, "-m", "venv", str(environment)], check=True)
-        # Use the same environment regardless of the IDE's selected interpreter.
-        result = subprocess.run([str(python), "-B", str(folder / "run.py"), *sys.argv[1:]])
-        raise SystemExit(result.returncode)
-
-    requirements = folder.parent / "project b" / "requirements.txt"
-    signature = sha256(requirements.read_bytes()).hexdigest()
-    marker = environment / ".integration-requirements"
-    installed = find_spec("flask") is not None and find_spec("tzdata") is not None
-    if not installed or not marker.is_file() or marker.read_text(encoding="utf-8") != signature:
-        print("Setting up the required packages. First setup needs internet access...", flush=True)
-        subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
-                        "-r", str(requirements)], check=True)
-        marker.write_text(signature, encoding="utf-8")
-
-
-# Running this file prepares its environment. Importing it for tests does not.
-if __name__ == "__main__":
+    if not python.is_file():
+        print("Run integration/setup.py once before starting the app.", file=sys.stderr)
+        raise SystemExit(1)
     try:
-        _prepare_runtime()
-    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
-        print(f"Setup failed: {error}", file=sys.stderr)
+        result = subprocess.run([str(python), "-B", str(folder / "run.py"), *sys.argv[1:]])
+    except OSError as error:
+        print(f"Could not start the project environment: {error}", file=sys.stderr)
         raise SystemExit(1)
     except KeyboardInterrupt:
         raise SystemExit(130)
+    raise SystemExit(result.returncode)
+
+
+if __name__ == "__main__":
+    _use_project_environment()
 
 import tkinter as tk
 
