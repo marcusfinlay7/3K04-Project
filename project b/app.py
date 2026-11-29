@@ -31,7 +31,7 @@ def format_dt(value):
     return date.astimezone(EASTERN).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def create_app(db_path=None, start_simulator=False, cli_token=None):
+def create_app(db_path=None, start_simulator=False, cli_token=None, *, seed_demo=True):
     app = Flask(__name__)
     app.secret_key = os.environ.get("MONITOR_SESSION_SECRET") or secrets.token_hex(32)
     app.config.update(
@@ -43,7 +43,8 @@ def create_app(db_path=None, start_simulator=False, cli_token=None):
 
     monitor = MonitoringSystem(db_path)
     demo = DemoADCs(monitor)
-    demo.seed()
+    if seed_demo:
+        demo.seed()
     app.monitor = monitor
     app.demo = demo
 

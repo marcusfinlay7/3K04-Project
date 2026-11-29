@@ -38,8 +38,8 @@ class CommunicationLink:
 
         Return True only when this new message is acknowledged; False retains
         it. Raise ValueError before queuing an unsupported type. Allowed types:
-        log/mode/inventory/alarm/maintenance/health."""
-        if messageType not in {"log", "mode", "inventory", "alarm", "maintenance", "health"}:
+        log/mode/inventory/alarm/maintenance/health/sync_complete."""
+        if messageType not in {"log", "mode", "inventory", "alarm", "maintenance", "health", "sync_complete"}:
             raise ValueError("Unsupported outbound message type.")
         message = self._message(messageType, payload)
         self._pending[message["id"]] = {"message": message, "lastAttempt": None, "attempts": 0}

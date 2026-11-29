@@ -23,11 +23,16 @@ from simulated_hms import SimulatedHMS
 
 class ADCController:
     def __init__(self, clock: Callable = time.monotonic, timings: Timings = TIMINGS,
-                 wall_clock: Callable = None):
+                 wall_clock: Callable = None, *, transport=None,
+                 report_types: frozenset[str] | None = None):
+        # The integrated launcher supplies a receiver and selects its agreed scope.
+        # Ordinary standalone starts retain the original mock and all reports.
+        self._report_types = report_types
         self._logger = EventLogger(wall_clock)
-        self._hms = SimulatedHMS()
+        self._hms = SimulatedHMS() if transport is None else transport
         self._communication = CommunicationLink(self._hms, self._logger, clock, timings)
-        self._logger.setSender(self._communication.sendLog)
+        if report_types is None or "log" in report_types:
+            self._logger.setSender(self._communication.sendLog)
         self._inventory = InventoryManager()
         self._hardware = HardwareInterface([r["medicationId"] for r in self._inventory.getRecords()])
         self._access = AccessControl(self._logger, clock, timings, self.notifyAlarm)
@@ -37,19 +42,19 @@ class ADCController:
         self._mode.setSafetyCheck(self._faults.isSafe)
         self._message = "Enter your user ID to sign in."
         self._health = None
-        self._communication.sendMessage("mode", {"mode": self._mode.getMode()})
+        self._sendUpdate("mode", {"mode": self._mode.getMode()})
         self.tick()
 
     def notifyAlarm(self, alarmId: str, description: str) -> None:
         """Wiring callback: register an alarm and queue its HMS notification."""
         self._faults.raiseAlarm(alarmId, description)
-        self._communication.sendMessage("alarm", {"alarmId": alarmId, "description": description})
+        self._sendUpdate("alarm", {"alarmId": alarmId, "description": description})
 
     def notifyModeChange(self, previous: str, current: str) -> None:
         """Wiring callback: report confirmed mode and maintenance transitions."""
-        self._communication.sendMessage("mode", {"mode": current})
+        self._sendUpdate("mode", {"mode": current})
         if "Maintenance" in {previous, current}:
-            self._communication.sendMessage("maintenance", {"previous": previous, "current": current})
+            self._sendUpdate("maintenance", {"previous": previous, "current": current})
 
     def canRecover(self) -> bool:
         """Wiring callback: True only if current role and mode permit recovery."""
@@ -128,7 +133,7 @@ class ADCController:
             stock = self._inventory.getStock(medicationId)
             self._logger.logEvent("inventory", f"{medicine_name}: stock is now {stock} units after confirmed movement.", outcome="success",
                                   medicationId=medicationId, quantityChange=delta)
-            self._communication.sendMessage("inventory", {
+            self._sendUpdate("inventory", {
                 "medicationId": medicationId, "quantity": stock})
 
         # A partial transfer is recorded accurately but must still return False.
@@ -179,7 +184,7 @@ class ADCController:
 
         record = next(record for record in self._inventory.getRecords()
                       if record["medicationId"] == medicationId)
-        self._communication.sendMessage("inventory", record)
+        self._sendUpdate("inventory", record)
         return self._finish("register", True,
                             f"Registered {record['name']} (ID {medicationId}) with zero stock. Use Add stock to replenish it.",
                             medicationId)
@@ -346,6 +351,22 @@ class ADCController:
             else:
                 self._logger.setUser(None)
 
+    def reportSnapshot(self) -> bool:
+        """Send current cabinet data to the configured receiver, without a GUI login.
+
+        This trusted startup/recovery operation returns only delivery success.
+        User-facing inventory and diagnostic queries retain their role checks.
+        Mark synchronization complete only after all queued updates are accepted.
+        """
+        self._updateHealth()
+        self._sendUpdate("mode", {"mode": self._mode.getMode()})
+        for record in self._inventory.getRecords():
+            self._sendUpdate("inventory", record)
+        self._sendUpdate("health", {"health": self._health})
+        if self._communication.getPending():
+            return False
+        return self._sendUpdate("sync_complete", {})
+
     def getSimulation(self) -> dict:
         """Return copied academic test diagnostics for an authenticated Tester.
 
@@ -387,7 +408,7 @@ class ADCController:
         elif action == "restore_hms":
             self._hms.restore()
         elif action == "probe":
-            self._communication.sendMessage("health", {"health": self._health, "testProbe": True})
+            self._sendUpdate("health", {"health": self._health, "testProbe": True})
         elif action == "software_fault":
             self._faults.handleFault("software_error", "Injected software self-check failure.")
         elif action == "resolve_software":
@@ -436,4 +457,10 @@ class ADCController:
             health = "Degraded"
         if health != self._health:
             self._health = health
-            self._communication.sendMessage("health", {"health": health})
+            self._sendUpdate("health", {"health": health})
+
+    def _sendUpdate(self, kind: str, payload: dict) -> bool:
+        # Out-of-scope alarms/audits remain local instead of receiving fake ACKs.
+        if self._report_types is not None and kind not in self._report_types:
+            return False
+        return self._communication.sendMessage(kind, payload)
