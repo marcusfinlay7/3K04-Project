@@ -27,9 +27,8 @@ def _prepare_runtime():
         result = subprocess.run([str(python), "-B", str(folder / "run.py"), *sys.argv[1:]])
         raise SystemExit(result.returncode)
 
-    requirements = folder / "requirements.txt"
-    hms_requirements = folder.parent / "project b" / "requirements.txt"
-    signature = sha256(requirements.read_bytes() + hms_requirements.read_bytes()).hexdigest()
+    requirements = folder.parent / "project b" / "requirements.txt"
+    signature = sha256(requirements.read_bytes()).hexdigest()
     marker = environment / ".integration-requirements"
     installed = find_spec("flask") is not None and find_spec("tzdata") is not None
     if not installed or not marker.is_file() or marker.read_text(encoding="utf-8") != signature:
